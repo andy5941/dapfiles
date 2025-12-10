@@ -1,0 +1,106 @@
+{
+  "expo": {
+    "name": "Dap - Habit Duels",
+    "slug": "dap",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "scheme": "dap",
+    "newArchEnabled": true,
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.akimball.dap",
+      "usesAppleSignIn": true,
+      "buildNumber": "1",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "remote-notification"
+        ],
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLSchemes": [
+              "dap"
+            ]
+          }
+        ],
+        "NSPhotoLibraryUsageDescription": "Dap needs access to your photo library to upload check-in photos as proof of completing your habits.",
+        "NSCameraUsageDescription": "Dap needs access to your camera to take check-in photos as proof of completing your habits.",
+        "NSPhotoLibraryAddUsageDescription": "Dap needs permission to save photos to your library."
+      },
+      "jsEngine": "hermes",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.akimball.dap",
+      "versionCode": 1,
+      "permissions": [
+        "NOTIFICATIONS",
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0F0F0F"
+      },
+      "jsEngine": "hermes"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#FF6B35"
+        }
+      ],
+      "expo-font",
+      "expo-secure-store",
+      "expo-asset",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Dap needs access to your photos to upload check-in proof.",
+          "cameraPermission": "Dap needs access to your camera to take check-in photos."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "supabaseUrl": "https://idakaluvgbioumcyetrq.supabase.co",
+      "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlkYWthbHV2Z2Jpb3VtY3lldHJxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQyNjMwNjAsImV4cCI6MjA3OTgzOTA2MH0.OJCQ_jHmi8VVXB_TcRtvM81hefvSTbu506M-DJIq03Q",
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "9c6c991c-294d-4c70-a892-28f4b5455c0c"
+      }
+    },
+    "owner": "andy5941",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "backgroundColor": "#0F0F0F",
+      "resizeMode": "contain"
+    },
+    "icon": "./assets/icon.png",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "updates": {
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/9c6c991c-294d-4c70-a892-28f4b5455c0c"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    }
+  }
+}

@@ -1,0 +1,146 @@
+import React, { useEffect, useRef } from 'react';
+import { View, Animated, StyleSheet, Easing } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Text from './Text';
+
+type StreakBadgeProps = {
+  streak: number;
+  size?: 'small' | 'medium' | 'large';
+  showLabel?: boolean;
+};
+
+export default function StreakBadge({ streak, size = 'medium', showLabel = true }: StreakBadgeProps) {
+  const flameAnim = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+
+  const sizeConfig = {
+    small: { icon: 16, container: 28, fontSize: 11 },
+    medium: { icon: 20, container: 36, fontSize: 13 },
+    large: { icon: 28, container: 48, fontSize: 16 },
+  };
+
+  const config = sizeConfig[size];
+
+  useEffect(() => {
+    if (streak > 0) {
+      // Flame flicker animation
+      const flicker = Animated.loop(
+        Animated.sequence([
+          Animated.timing(flameAnim, {
+            toValue: 1,
+            duration: 300 + Math.random() * 200,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+          Animated.timing(flameAnim, {
+            toValue: 0,
+            duration: 300 + Math.random() * 200,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+        ])
+      );
+
+      // Scale pulse for hot streaks
+      const pulse = streak >= 7 ? Animated.loop(
+        Animated.sequence([
+          Animated.timing(scaleAnim, {
+            toValue: 1.1,
+            duration: 500,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+          Animated.timing(scaleAnim, {
+            toValue: 1,
+            duration: 500,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+        ])
+      ) : null;
+
+      flicker.start();
+      pulse?.start();
+
+      return () => {
+        flicker.stop();
+        pulse?.stop();
+      };
+    }
+  }, [streak]);
+
+  if (streak === 0) return null;
+
+  // Color based on streak length
+  const getFlameColor = () => {
+    if (streak >= 30) return '#8B5CF6'; // Purple - legendary
+    if (streak >= 14) return '#3B82F6'; // Blue - hot
+    if (streak >= 7) return '#F97316';  // Orange - warming up
+    return '#EF4444'; // Red - starting
+  };
+
+  const getBackgroundColor = () => {
+    if (streak >= 30) return 'rgba(139, 92, 246, 0.2)';
+    if (streak >= 14) return 'rgba(59, 130, 246, 0.2)';
+    if (streak >= 7) return 'rgba(249, 115, 22, 0.2)';
+    return 'rgba(239, 68, 68, 0.2)';
+  };
+
+  const flameOpacity = flameAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.8, 1],
+  });
+
+  const flameScale = flameAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.1],
+  });
+
+  return (
+    <Animated.View 
+      style={[
+        styles.container,
+        {
+          backgroundColor: getBackgroundColor(),
+          height: config.container,
+          paddingHorizontal: showLabel ? 10 : 6,
+          borderRadius: config.container / 2,
+          transform: [{ scale: scaleAnim }],
+        }
+      ]}
+    >
+      <Animated.View
+        style={{
+          opacity: flameOpacity,
+          transform: [{ scale: flameScale }],
+        }}
+      >
+        <Ionicons 
+          name="flame" 
+          size={config.icon} 
+          color={getFlameColor()} 
+        />
+      </Animated.View>
+      {showLabel && (
+        <Text 
+          variant="caption" 
+          weight="bold" 
+          style={{ 
+            color: getFlameColor(),
+            fontSize: config.fontSize,
+          }}
+        >
+          {streak}
+        </Text>
+      )}
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+});
