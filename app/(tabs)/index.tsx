@@ -412,8 +412,12 @@ function HomeScreen() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
+      // Pass local date to avoid timezone mismatch
+      const nowLocal = new Date();
+      const localDate = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+
       const { data, error } = await supabase
-        .rpc('get_user_challenges', { p_user_id: user.id });
+        .rpc('get_user_challenges', { p_user_id: user.id, p_today: localDate });
 
       if (error) {
         debugError('Error fetching challenges:', error);

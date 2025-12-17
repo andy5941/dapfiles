@@ -111,18 +111,8 @@ export default function TripleBattleCard({
                 transition={200}
                 cachePolicy="memory-disk"
               />
-              <View style={{ 
-                position: 'absolute', 
-                top: 4, 
-                right: 4,
-                backgroundColor: '#22C55E',
-                borderRadius: 10,
-                width: 18,
-                height: 18,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}>
-                <Ionicons name="checkmark" size={12} color="white" />
+              <View style={styles.photoOverlayBadge}>
+                <Ionicons name="checkmark-circle" size={20} color="#22C55E" />
               </View>
             </View>
           ) : (

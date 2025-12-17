@@ -7,14 +7,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { supabase, Duel, CheckIn } from '../../lib/supabase';
 import { performOptimisticCheckIn } from '../../lib/optimisticCheckIn';
-import { checkWinAchievements, checkDuelCompletionAchievements } from '../../lib/achievements';
-import { notifyDuelCompleted, notifyTruceRequest } from '../../lib/notificationService';
+import { checkWinAchievements } from '../../lib/achievements';
 import { useTheme } from '../../lib/ThemeContext';
 import Text from '../../components/Text';
-import Avatar from '../../components/Avatar';
 import PhotoCheckInModal from '../../components/PhotoCheckInModal';
 import PhotoViewer from '../../components/PhotoViewer';
-import CheckInButton from '../../components/CheckInButton';
 import CheckInSuccess from '../../components/CheckInSuccess';
 import { Skeleton } from '../../components/Skeleton';
 import { ScreenErrorBoundary } from '../../components/ErrorBoundary';
@@ -23,6 +20,20 @@ import { StatusBar } from 'expo-status-bar';
 import { haptics } from '../../lib/haptics';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
+
+// Retro arcade color palette - Orange theme for Duels
+const COLORS = {
+  primary: '#F97316',
+  primaryDark: '#EA580C',
+  border: '#C2410C',
+  success: '#22C55E',
+  warning: '#EAB308',
+  danger: '#EF4444',
+  display: '#000000',
+  displayBorder: '#333333',
+  background: '#111111',
+  cardBg: '#1a1a1a',
+};
 
 function DuelDetailScreen() {
   const { id } = useLocalSearchParams();
@@ -99,7 +110,6 @@ function DuelDetailScreen() {
   const handlePhotoSuccess = async (photoUrl: string, localUri: string, caption?: string) => {
     if (!duel) return;
 
-    // Use local time for check-in date
     const checkInNow = new Date();
     const checkInDate = `${checkInNow.getFullYear()}-${String(checkInNow.getMonth() + 1).padStart(2, '0')}-${String(checkInNow.getDate()).padStart(2, '0')}`;
 
@@ -147,14 +157,12 @@ function DuelDetailScreen() {
       .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
     
     let streak = 1;
-    // Use local time, not UTC
     const nowLocal = new Date();
     const today = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
     
     const mostRecent = sortedDates[0];
     if (!mostRecent) return 0;
     
-    // Parse dates as local to avoid timezone issues
     const [todayYear, todayMonth, todayDay] = today.split('-').map(Number);
     const [recentYear, recentMonth, recentDay] = mostRecent.split('-').map(Number);
     const todayDate = new Date(todayYear, todayMonth - 1, todayDay);
@@ -200,20 +208,16 @@ function DuelDetailScreen() {
     
     const days = [];
     
-    // Helper to parse date string or timestamp to local YYYY-MM-DD
     const parseToLocalDateStr = (dateValue: string | null | undefined): string | null => {
       if (!dateValue) return null;
-      // Handle both "YYYY-MM-DD" and "YYYY-MM-DDTHH:mm:ss" formats
       const dateOnly = dateValue.split('T')[0];
       const [y, m, d] = dateOnly.split('-').map(Number);
       if (isNaN(y) || isNaN(m) || isNaN(d)) return null;
       return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     };
     
-    // Use start_date if available, otherwise calculate from end_date
     let startDateStr = parseToLocalDateStr(duel.start_date);
     if (!startDateStr && duel.end_date) {
-      // Calculate start_date from end_date - duration_days
       const endDateStr = parseToLocalDateStr(duel.end_date);
       if (endDateStr) {
         const [endYear, endMonth, endDay] = endDateStr.split('-').map(Number);
@@ -226,11 +230,9 @@ function DuelDetailScreen() {
     
     if (!startDateStr) return [];
     
-    // Parse start_date as local time
     const [startYear, startMonth, startDay] = startDateStr.split('-').map(Number);
     const startDate = new Date(startYear, startMonth - 1, startDay);
     
-    // Get today in local time
     const nowLocal = new Date();
     const todayStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
     const todayDate = new Date(nowLocal.getFullYear(), nowLocal.getMonth(), nowLocal.getDate());
@@ -240,7 +242,6 @@ function DuelDetailScreen() {
       date.setDate(date.getDate() + i);
       const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
       
-      // Compare check_in_date (handle both YYYY-MM-DD and timestamp formats)
       const myCheckIn = checkIns.find(ci => {
         if (ci.user_id !== userId) return false;
         const ciDate = ci.check_in_date?.split('T')[0];
@@ -266,8 +267,10 @@ function DuelDetailScreen() {
     return days;
   };
 
-  const formatCheckInTime = (createdAt: string) => {
+  const formatCheckInTime = (createdAt: string | undefined) => {
+    if (!createdAt) return null;
     const date = new Date(createdAt);
+    if (isNaN(date.getTime())) return null;
     return date.toLocaleTimeString('en-US', { 
       hour: 'numeric', 
       minute: '2-digit',
@@ -302,14 +305,16 @@ function DuelDetailScreen() {
 
               if (updateError) throw updateError;
 
-              const myUsername = duel.creator_id === userId ? duel.creator?.username : duel.opponent?.username;
-              await notifyDuelCompleted(
-                opponentId,
-                duel.id,
-                'You Won! 🏆',
-                `${myUsername} forfeited "${duel.habit_name}"`,
-                userId
-              );
+              await supabase
+                .from('notifications')
+                .insert({
+                  recipient_id: opponentId,
+                  sender_id: userId,
+                  type: 'duel_completed',
+                  title: 'You Won! 🏆',
+                  body: `${duel.creator_id === userId ? duel.creator?.username : duel.opponent?.username} forfeited "${duel.habit_name}"`,
+                  data: { duel_id: duel.id },
+                });
 
               await supabase
                 .from('feed_events')
@@ -320,9 +325,7 @@ function DuelDetailScreen() {
                   metadata: { completion_reason: 'forfeit', winner_id: opponentId },
                 });
 
-              // Check achievements for opponent who won (async)
               checkWinAchievements(opponentId).catch(() => {});
-              checkDuelCompletionAchievements(opponentId).catch(() => {});
 
               haptics.warning();
               Alert.alert('Duel Forfeited', 'Your opponent wins.', [
@@ -377,13 +380,16 @@ function DuelDetailScreen() {
           .update({ status: 'completed', winner_id: null, completion_reason: 'truce' })
           .eq('id', duel.id);
 
-        await notifyDuelCompleted(
-          opponentId,
-          duel.id,
-          'Truce Accepted 🤝',
-          `Both agreed to end "${duel.habit_name}" in a draw`,
-          userId
-        );
+        await supabase
+          .from('notifications')
+          .insert({
+            recipient_id: opponentId,
+            sender_id: userId,
+            type: 'duel_completed',
+            title: 'Truce Accepted 🤝',
+            body: `Both agreed to end "${duel.habit_name}" in a draw`,
+            data: { duel_id: duel.id },
+          });
 
         await supabase
           .from('feed_events')
@@ -393,10 +399,6 @@ function DuelDetailScreen() {
             duel_id: duel.id,
             metadata: { completion_reason: 'truce', winner_id: null },
           });
-
-        // Check duel completion achievements for both users (async)
-        checkDuelCompletionAchievements(userId).catch(() => {});
-        checkDuelCompletionAchievements(opponentId).catch(() => {});
 
         haptics.success();
         Alert.alert('Truce Accepted! 🤝', 'The duel has ended in a draw.', [
@@ -412,8 +414,16 @@ function DuelDetailScreen() {
           requester_id: userId,
         });
 
-      const myUsername = duel.creator_id === userId ? duel.creator?.username : duel.opponent?.username;
-      await notifyTruceRequest(opponentId, userId, duel.id, duel.habit_name, myUsername || undefined);
+      await supabase
+        .from('notifications')
+        .insert({
+          recipient_id: opponentId,
+          sender_id: userId,
+          type: 'truce_request',
+          title: 'Truce Requested 🤝',
+          body: `${duel.creator_id === userId ? duel.creator?.username : duel.opponent?.username} wants to end "${duel.habit_name}" in a draw`,
+          data: { duel_id: duel.id },
+        });
 
       haptics.success();
       Alert.alert('Truce Requested', 'Your opponent will be notified.');
@@ -439,14 +449,16 @@ function DuelDetailScreen() {
         .update({ status: 'completed', winner_id: null, completion_reason: 'truce' })
         .eq('id', duel.id);
 
-      const myUsername = duel.creator_id === userId ? duel.creator?.username : duel.opponent?.username;
-      await notifyDuelCompleted(
-        pendingTruce.requester_id,
-        duel.id,
-        'Truce Accepted 🤝',
-        `${myUsername} accepted your truce for "${duel.habit_name}"`,
-        userId
-      );
+      await supabase
+        .from('notifications')
+        .insert({
+          recipient_id: pendingTruce.requester_id,
+          sender_id: userId,
+          type: 'duel_completed',
+          title: 'Truce Accepted 🤝',
+          body: `${duel.creator_id === userId ? duel.creator?.username : duel.opponent?.username} accepted your truce for "${duel.habit_name}"`,
+          data: { duel_id: duel.id },
+        });
 
       await supabase
         .from('feed_events')
@@ -456,10 +468,6 @@ function DuelDetailScreen() {
           duel_id: duel.id,
           metadata: { completion_reason: 'truce', winner_id: null },
         });
-
-      // Check duel completion achievements for both users (async)
-      checkDuelCompletionAchievements(userId).catch(() => {});
-      checkDuelCompletionAchievements(pendingTruce.requester_id).catch(() => {});
 
       haptics.success();
       Alert.alert('Truce Accepted! 🤝', 'The duel has ended in a draw.');
@@ -492,107 +500,36 @@ function DuelDetailScreen() {
   if (loading) {
     return (
       <View style={styles.container}>
-        {/* Header Skeleton */}
         <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-          <View style={styles.backButton}>
-            <Skeleton width={28} height={28} borderRadius={14} />
-          </View>
-          <Skeleton width={100} height={18} borderRadius={6} />
-          <View style={styles.menuButton}>
-            <Skeleton width={24} height={24} borderRadius={12} />
-          </View>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <Ionicons name="chevron-back" size={28} color="white" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>⚔️ DUEL</Text>
+          <View style={{ width: 40 }} />
         </View>
-
-        <ScrollView contentContainerStyle={styles.content}>
-          {/* Main Card Skeleton */}
-          <View style={styles.duelCard}>
-            {/* Header Gradient Skeleton */}
-            <View style={[styles.cardHeaderGradient, { backgroundColor: 'rgba(249, 115, 22, 0.08)' }]}>
-              <View style={styles.headerRow}>
-                <Skeleton width="60%" height={28} borderRadius={8} />
-                <Skeleton width={80} height={28} borderRadius={8} />
-              </View>
-              <View style={styles.metaRow}>
-                <Skeleton width={100} height={16} borderRadius={6} />
-              </View>
-            </View>
-
-            {/* Battle Area Skeleton */}
-            <View style={styles.battleArea}>
-              {/* Your Section */}
-              <View style={[styles.playerRowV5, { backgroundColor: 'rgba(249, 115, 22, 0.03)' }]}>
-                <View style={styles.photoContainerV5}>
-                  <Skeleton width={140} height={140} borderRadius={20} />
-                </View>
-                <View style={styles.playerInfoV5}>
-                  <Skeleton width={40} height={14} borderRadius={4} style={{ marginBottom: 8 }} />
-                  <Skeleton width="80%" height={16} borderRadius={6} style={{ marginBottom: 10 }} />
-                  <View style={{ flexDirection: 'row', gap: 3 }}>
-                    {[1, 2, 3, 4, 5, 6, 7].map((i) => (
-                      <Skeleton key={i} width={30} height={14} borderRadius={4} />
-                    ))}
-                  </View>
-                </View>
-              </View>
-
-              {/* VS Badge Skeleton */}
-              <View style={[styles.vsDivider, { backgroundColor: 'rgba(249, 115, 22, 0.5)' }]}>
-                <Text weight="bold" style={{ color: 'white', fontSize: 14 }}>VS</Text>
-              </View>
-
-              {/* Opponent Section */}
-              <View style={[styles.playerRowV5, styles.playerRowV5Opponent]}>
-                <View style={styles.photoContainerV5}>
-                  <Skeleton width={140} height={140} borderRadius={20} />
-                </View>
-                <View style={styles.playerInfoV5}>
-                  <Skeleton width={60} height={14} borderRadius={4} style={{ marginBottom: 8 }} />
-                  <Skeleton width="70%" height={16} borderRadius={6} style={{ marginBottom: 10 }} />
-                  <View style={{ flexDirection: 'row', gap: 3 }}>
-                    {[1, 2, 3, 4, 5, 6, 7].map((i) => (
-                      <Skeleton key={i} width={30} height={14} borderRadius={4} />
-                    ))}
-                  </View>
-                </View>
-              </View>
-            </View>
-          </View>
-
-          {/* Timeline Card Skeleton */}
-          <View style={styles.timelineCard}>
-            <Skeleton width={100} height={20} borderRadius={6} style={{ marginBottom: 16 }} />
-            {[1, 2, 3, 4, 5].map((i) => (
-              <View key={i} style={[styles.timelineRow, { borderBottomWidth: 0 }]}>
-                <View style={styles.dayInfo}>
-                  <Skeleton width={50} height={16} borderRadius={4} />
-                </View>
-                <View style={styles.timelinePhotos}>
-                  <Skeleton width={56} height={56} borderRadius={10} />
-                  <Skeleton width={56} height={56} borderRadius={10} />
-                </View>
-              </View>
-            ))}
-          </View>
-        </ScrollView>
+        <View style={{ padding: 20 }}>
+          <Skeleton width="100%" height={400} borderRadius={16} />
+          <View style={{ height: 20 }} />
+          <Skeleton width="100%" height={200} borderRadius={16} />
+        </View>
       </View>
     );
   }
 
+  const isCreator = duel.creator_id === userId;
+  const opponent = isCreator ? duel.opponent : duel.creator;
+  const opponentProfile = opponent;
+
   const myCheckIns = checkIns.filter(ci => ci.user_id === userId);
-  const opponentId = duel.creator_id === userId ? duel.opponent_id : duel.creator_id;
-  const opponentCheckIns = checkIns.filter(ci => ci.user_id === opponentId);
-  const opponentProfile = duel.creator_id === userId ? duel.opponent : duel.creator;
-  const myProfile = duel.creator_id === userId ? duel.creator : duel.opponent;
+  const opponentCheckIns = checkIns.filter(ci => ci.user_id !== userId);
 
   const isWinning = myCheckIns.length > opponentCheckIns.length;
   const isTied = myCheckIns.length === opponentCheckIns.length;
-  const myColor = isWinning ? '#22C55E' : isTied ? '#F97316' : '#EF4444';
-  
-  const diff = myCheckIns.length - opponentCheckIns.length;
-  const statusText = isTied ? 'TIED' : isWinning ? `AHEAD +${diff}` : `BEHIND ${diff}`;
-  const statusColor = isWinning ? '#22C55E' : isTied ? '#F97316' : '#EF4444';
+  const isLosing = myCheckIns.length < opponentCheckIns.length;
 
-  // Use local time, not UTC
+  const statusText = isTied ? 'TIED' : isWinning ? 'WINNING' : 'LOSING';
+  const statusColor = isWinning ? COLORS.success : isTied ? COLORS.warning : COLORS.danger;
+
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const hasCheckedInToday = myCheckIns.some(ci => ci.check_in_date?.split('T')[0] === today);
@@ -600,30 +537,25 @@ function DuelDetailScreen() {
   const myTodayCheckIn = myCheckIns.find(ci => ci.check_in_date?.split('T')[0] === today);
   const opponentTodayCheckIn = opponentCheckIns.find(ci => ci.check_in_date?.split('T')[0] === today);
 
-  const daysLeft = Math.floor(
-    (new Date(duel.end_date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24)
-  );
-
   const getTimeRemaining = () => {
     const now = new Date().getTime();
-    // end_date is the last day - duel ends at end of that day (midnight)
     const endDate = new Date(duel.end_date);
     endDate.setHours(23, 59, 59, 999);
     const end = endDate.getTime();
     const diffMs = end - now;
     
-    if (diffMs <= 0) return { text: 'Ended', urgent: true };
+    if (diffMs <= 0) return { text: 'ENDED', urgent: true };
     
     const hours = Math.floor(diffMs / (1000 * 60 * 60));
     const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
     
     if (hours < 1) {
-      return { text: `${minutes}m left`, urgent: true };
+      return { text: `${minutes}M LEFT`, urgent: true };
     } else if (hours < 24) {
-      return { text: `${hours}h ${minutes}m left`, urgent: true };
+      return { text: `${hours}H ${minutes}M LEFT`, urgent: true };
     } else {
       const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-      return { text: `${days}d left`, urgent: false };
+      return { text: `${days}D LEFT`, urgent: false };
     }
   };
 
@@ -634,12 +566,12 @@ function DuelDetailScreen() {
     <View style={styles.container}>
       <StatusBar style="light" />
       
-      {/* Header - minimal for swipe back */}
+      {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Ionicons name="chevron-back" size={28} color="white" />
         </TouchableOpacity>
-        <Text variant="body" weight="semibold">Duel Details</Text>
+        <Text style={styles.headerTitle}>⚔️ DUEL</Text>
         <TouchableOpacity onPress={() => setShowMenu(true)} style={styles.menuButton}>
           <Ionicons name="ellipsis-horizontal" size={24} color="white" />
         </TouchableOpacity>
@@ -668,13 +600,13 @@ function DuelDetailScreen() {
               ) : (
                 <Ionicons name="flag-outline" size={20} color="white" />
               )}
-              <Text variant="body" style={{ opacity: truceLoading ? 0.5 : 1 }}>
-                {truceLoading ? 'Requesting...' : 'Request Truce'}
+              <Text style={styles.menuItemText}>
+                {truceLoading ? 'REQUESTING...' : 'REQUEST TRUCE'}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={handleForfeit} style={styles.menuItem}>
-              <Ionicons name="close-circle-outline" size={20} color="#FF453A" />
-              <Text variant="body" style={{ color: '#FF453A' }}>Forfeit Duel</Text>
+              <Ionicons name="close-circle-outline" size={20} color={COLORS.danger} />
+              <Text style={[styles.menuItemText, { color: COLORS.danger }]}>FORFEIT DUEL</Text>
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
@@ -683,266 +615,186 @@ function DuelDetailScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F97316" colors={["#F97316"]} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} colors={[COLORS.primary]} />
         }
       >
         {/* Pending Truce Request */}
         {pendingTruce && (
           <View style={styles.truceCard}>
             <View style={styles.truceHeader}>
-              <Ionicons name="flag" size={24} color="#F97316" />
+              <Ionicons name="flag" size={24} color={COLORS.primary} />
               <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text variant="body" weight="bold">Truce Requested</Text>
-                <Text variant="caption" color="secondary">
-                  Accept to end the duel in a draw
-                </Text>
+                <Text style={styles.truceTitle}>TRUCE REQUESTED</Text>
+                <Text style={styles.truceSubtitle}>Accept to end the duel in a draw</Text>
               </View>
             </View>
             <View style={styles.truceActions}>
               <TouchableOpacity onPress={handleDeclineTruce} style={styles.declineBtn}>
-                <Text variant="body" color="secondary">Decline</Text>
+                <Text style={styles.declineBtnText}>DECLINE</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={handleAcceptTruce} style={styles.acceptBtn}>
-                <Text variant="body" weight="bold" style={{ color: 'white' }}>Accept 🤝</Text>
+                <Text style={styles.acceptBtnText}>ACCEPT 🤝</Text>
               </TouchableOpacity>
             </View>
           </View>
         )}
 
-        {/* Main Duel Card - Matches Home Screen V5 Style */}
+        {/* Main Duel Card - Retro Style */}
         <View style={styles.duelCard}>
+          {/* Card Header */}
           <LinearGradient
-            colors={['rgba(249, 115, 22, 0.2)', 'rgba(234, 88, 12, 0.08)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[styles.cardHeaderGradient, { borderBottomColor: 'rgba(249, 115, 22, 0.4)' }]}
+            colors={[COLORS.primary, COLORS.primaryDark]}
+            style={styles.cardHeader}
           >
-            <View style={styles.headerRow}>
-              <Text variant="heading" weight="bold" style={{ fontSize: 26, lineHeight: 32, flex: 1 }}>
-                {duel.habit_name}
-              </Text>
-              <View style={[styles.statusBadge, { backgroundColor: `${statusColor}25`, borderColor: statusColor }]}>
-                <Text weight="bold" style={{ color: statusColor, fontSize: 12 }}>
+            <View style={styles.cardHeaderTop}>
+              <View style={styles.cardHeaderLeft}>
+                <Text style={styles.cardBadge}>⚔️ DUEL</Text>
+                <Text style={styles.habitName} numberOfLines={2}>
+                  {duel.habit_name}
+                </Text>
+              </View>
+              <View style={[styles.statusBadge, { 
+                backgroundColor: `${statusColor}30`, 
+                borderColor: `${statusColor}80` 
+              }]}>
+                <Text style={[styles.statusBadgeText, { color: statusColor }]}>
                   {statusText}
                 </Text>
               </View>
             </View>
             <View style={styles.metaRow}>
-              <View style={styles.metaItem}>
-                <Ionicons name="time-outline" size={16} color={timeRemaining.urgent ? '#EF4444' : '#F97316'} />
-                <Text 
-                  variant="caption" 
-                  weight="medium" 
-                  style={{ color: timeRemaining.urgent ? '#EF4444' : '#FB923C', marginLeft: 6 }}
-                >
-                  {timeRemaining.text}
-                </Text>
-              </View>
+              <Text style={[styles.metaText, timeRemaining.urgent && { color: '#FEE2E2' }]}>
+                ⏱️ {timeRemaining.text}
+              </Text>
               {duel.wager && (
-                <View style={styles.metaItem}>
-                  <Ionicons name="trophy" size={16} color="#FFD700" />
-                  <Text variant="caption" weight="medium" style={{ color: '#FFD700', marginLeft: 6 }}>
-                    {duel.wager}
-                  </Text>
-                </View>
+                <Text style={styles.metaText}>🏆 {duel.wager.toUpperCase()}</Text>
               )}
             </View>
           </LinearGradient>
 
-          {/* Battle Area with VS Badge */}
-          <View style={styles.battleArea}>
-            {/* Your Section */}
-            <View style={[styles.playerRowV5, { backgroundColor: 'rgba(249, 115, 22, 0.03)' }]}>
-              {/* Photo with Score Badge */}
-              <View style={styles.photoContainerV5}>
-                {hasCheckedInToday && myTodayCheckIn?.photo_url ? (
-                  <TouchableOpacity 
-                    style={styles.photoBoxV5}
-                    onPress={() => {
-                      setSelectedPhoto(myTodayCheckIn.photo_url!);
-                      setPhotoViewerVisible(true);
-                    }}
-                  >
-                    <Image 
-                      source={{ uri: myTodayCheckIn.photo_url }}
-                      style={styles.photoImageV5}
-                      contentFit="cover"
-                      transition={200}
-                      cachePolicy="memory-disk"
-                    />
-                  </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity 
-                    style={styles.photoBoxV5Empty}
-                    onPress={() => setShowPhotoModal(true)}
-                  >
-                    <Ionicons name="camera" size={28} color="#F97316" />
-                    <Text variant="caption" weight="bold" style={{ color: '#F97316', marginTop: 4 }}>
-                      Check In
-                    </Text>
-                    <Text variant="caption" weight="semibold" style={{ color: '#F97316', fontSize: 13, marginTop: 4 }}>
-                      {getTimeUntilDeadline()} left
-                    </Text>
-                  </TouchableOpacity>
-                )}
-                <View style={[styles.scoreBadge, { backgroundColor: myColor }]}>
-                  <Text weight="bold" style={{ color: 'white', fontSize: 18 }}>
-                    {myCheckIns.length}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Player Info */}
-              <View style={styles.playerInfoV5}>
-                <Text variant="caption" weight="semibold" style={{ color: '#F97316', marginBottom: 8, letterSpacing: 1 }}>
-                  YOU
-                </Text>
-                <Text variant="body" weight="medium" style={{ color: 'white', marginBottom: 10 }}>
-                  {hasCheckedInToday ? '✓ Done today' : `Check in by midnight`}
-                </Text>
-                {/* Smart progress bar - segments for short duels, percentage for long */}
-                {duel.duration_days <= 14 ? (
-                  <View style={styles.segmentedBar}>
-                    {Array.from({ length: duel.duration_days }).map((_, idx) => {
-                      const isCheckedIn = idx < myCheckIns.length;
-                      return (
-                        <View
-                          key={idx}
-                          style={[
-                            styles.segment,
-                            { backgroundColor: isCheckedIn ? myColor : 'rgba(249, 115, 22, 0.15)' }
-                          ]}
-                        />
-                      );
-                    })}
+          {/* Display Area */}
+          <View style={styles.display}>
+            {/* Hero Photo - Your photo */}
+            <View style={styles.heroPhotoContainer}>
+              {hasCheckedInToday && myTodayCheckIn?.photo_url ? (
+                <TouchableOpacity 
+                  style={[styles.heroPhoto, styles.heroPhotoChecked]}
+                  onPress={() => {
+                    setSelectedPhoto(myTodayCheckIn.photo_url!);
+                    setPhotoViewerVisible(true);
+                  }}
+                >
+                  <Image 
+                    source={{ uri: myTodayCheckIn.photo_url }}
+                    style={styles.heroPhotoImage}
+                    contentFit="cover"
+                    transition={200}
+                    cachePolicy="memory-disk"
+                  />
+                  <View style={styles.heroLabel}>
+                    <Text style={styles.heroLabelText}>P1: YOU</Text>
                   </View>
-                ) : (
-                  <View style={styles.percentageBarContainer}>
-                    <View style={styles.percentageBarBg}>
-                      <View 
-                        style={[
-                          styles.percentageBarFill, 
-                          { 
-                            width: `${Math.min((myCheckIns.length / duel.duration_days) * 100, 100)}%`,
-                            backgroundColor: myColor 
-                          }
-                        ]} 
-                      />
+                  <View style={styles.heroCheck}>
+                    <Text style={styles.heroCheckText}>✓</Text>
+                  </View>
+                  {formatCheckInTime(myTodayCheckIn?.created_at) && (
+                    <View style={styles.heroTime}>
+                      <Text style={styles.heroTimeText}>
+                        ✓ {formatCheckInTime(myTodayCheckIn?.created_at)}
+                      </Text>
                     </View>
-                    <Text variant="caption" style={{ color: 'rgba(255, 255, 255, 1)', marginLeft: 8 }}>
-                      {myCheckIns.length}/{duel.duration_days}
-                    </Text>
+                  )}
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity 
+                  style={styles.heroPhotoEmpty}
+                  onPress={() => setShowPhotoModal(true)}
+                >
+                  <View style={styles.heroLabel}>
+                    <Text style={styles.heroLabelText}>P1: YOU</Text>
                   </View>
-                )}
-              </View>
+                  <View style={styles.heroEmptyContent}>
+                    <Ionicons name="camera" size={48} color={COLORS.primary} />
+                    <Text style={styles.heroEmptyText}>TAP TO CHECK IN</Text>
+                    <Text style={styles.heroEmptySubtext}>{getTimeUntilDeadline()} left today</Text>
+                  </View>
+                </TouchableOpacity>
+              )}
             </View>
 
-            {/* VS Badge */}
-            <View style={styles.vsDivider}>
-              <Text weight="bold" style={{ color: 'white', fontSize: 14 }}>VS</Text>
-            </View>
-
-            {/* Opponent Section */}
-            <View style={[styles.playerRowV5, styles.playerRowV5Opponent]}>
-              {/* Photo with Score Badge */}
-              <View style={styles.photoContainerV5}>
+            {/* Opponent Bar */}
+            <View style={styles.opponentBar}>
+              <TouchableOpacity 
+                style={[
+                  styles.opponentPhoto,
+                  opponentCheckedInToday && styles.opponentPhotoChecked
+                ]}
+                onPress={() => {
+                  if (opponentCheckedInToday && opponentTodayCheckIn?.photo_url) {
+                    setSelectedPhoto(opponentTodayCheckIn.photo_url);
+                    setPhotoViewerVisible(true);
+                  }
+                }}
+              >
                 {opponentCheckedInToday && opponentTodayCheckIn?.photo_url ? (
-                  <TouchableOpacity 
-                    style={styles.photoBoxV5}
-                    onPress={() => {
-                      setSelectedPhoto(opponentTodayCheckIn.photo_url!);
-                      setPhotoViewerVisible(true);
-                    }}
-                  >
+                  <>
                     <Image 
                       source={{ uri: opponentTodayCheckIn.photo_url }}
-                      style={styles.photoImageV5}
+                      style={styles.opponentPhotoImage}
                       contentFit="cover"
                       transition={200}
                       cachePolicy="memory-disk"
                     />
-                  </TouchableOpacity>
+                    <View style={styles.opponentPhotoCheck}>
+                      <Text style={styles.opponentPhotoCheckText}>✓</Text>
+                    </View>
+                  </>
                 ) : (
-                  <View 
-                    style={[styles.photoBoxV5Empty, { borderColor: 'rgba(255, 255, 255, 1)' }]}
-                  >
-                    <Ionicons name="time-outline" size={28} color="rgba(255, 255, 255, 1)" />
-                    <Text variant="caption" weight="medium" style={{ color: 'rgba(255, 255, 255, 1)', marginTop: 4 }}>
-                      {opponentCheckedInToday ? 'Done' : 'Waiting'}
-                    </Text>
-                  </View>
+                  <Text style={styles.opponentPhotoPlaceholder}>❓</Text>
                 )}
-                <View style={[styles.scoreBadge, styles.scoreBadgeOpponent]}>
-                  <Text weight="bold" style={{ color: 'white', fontSize: 18 }}>
+              </TouchableOpacity>
+
+              {/* Opponent Info */}
+              <View style={styles.opponentInfo}>
+                <Text style={styles.opponentName}>
+                  VS {opponentProfile?.username?.toUpperCase() || 'OPPONENT'}
+                </Text>
+                <Text style={[
+                  styles.statusMessage,
+                  opponentCheckedInToday ? { color: COLORS.success } : { color: '#666' }
+                ]}>
+                  {opponentCheckedInToday ? '✓ Checked in' : 'Waiting...'}
+                </Text>
+              </View>
+
+              {/* Score Display */}
+              <View style={styles.scoreDisplay}>
+                <View style={styles.scoreBig}>
+                  <Text style={[styles.scoreNum, { color: isWinning ? COLORS.success : isTied ? COLORS.warning : '#fff' }]}>
+                    {myCheckIns.length}
+                  </Text>
+                  <Text style={styles.scoreDivider}>-</Text>
+                  <Text style={[styles.scoreNum, { color: isLosing ? COLORS.success : isTied ? COLORS.warning : '#fff' }]}>
                     {opponentCheckIns.length}
                   </Text>
                 </View>
               </View>
-
-              {/* Player Info */}
-              <View style={styles.playerInfoV5}>
-                <Text variant="caption" weight="semibold" style={{ color: 'rgba(255, 255, 255, 1)', marginBottom: 8, letterSpacing: 1 }}>
-                  {opponentProfile?.username?.toUpperCase().substring(0, 12) || 'OPPONENT'}
-                </Text>
-                <Text variant="body" weight="medium" style={{ color: 'rgba(255, 255, 255, 1)', marginBottom: 10 }}>
-                  {opponentCheckedInToday ? '✓ Done today' : 'Waiting for check-in'}
-                </Text>
-                {/* Smart progress bar */}
-                {duel.duration_days <= 14 ? (
-                  <View style={styles.segmentedBar}>
-                    {Array.from({ length: duel.duration_days }).map((_, idx) => {
-                      const isCheckedIn = idx < opponentCheckIns.length;
-                      return (
-                        <View
-                          key={idx}
-                          style={[
-                            styles.segment,
-                            { backgroundColor: isCheckedIn ? 'rgba(255, 255, 255, 1)' : 'rgba(255,255,255,0.08)' }
-                          ]}
-                        />
-                      );
-                    })}
-                  </View>
-                ) : (
-                  <View style={styles.percentageBarContainer}>
-                    <View style={styles.percentageBarBg}>
-                      <View 
-                        style={[
-                          styles.percentageBarFill, 
-                          { 
-                            width: `${Math.min((opponentCheckIns.length / duel.duration_days) * 100, 100)}%`,
-                            backgroundColor: 'rgba(255, 255, 255, 1)' 
-                          }
-                        ]} 
-                      />
-                    </View>
-                    <Text variant="caption" style={{ color: 'rgba(255, 255, 255, 1)', marginLeft: 8 }}>
-                      {opponentCheckIns.length}/{duel.duration_days}
-                    </Text>
-                  </View>
-                )}
-              </View>
             </View>
           </View>
 
-          {/* Footer */}
-          <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(249, 115, 22, 0.15)', backgroundColor: 'rgba(0,0,0,0.1)', paddingTop: 16 }}>
+          {/* Card Footer */}
+          <View style={styles.cardFooter}>
             {hasCheckedInToday ? (
-              <View style={styles.duelCheckedInBox}>
-                <Ionicons name="checkmark-circle" size={20} color="#22C55E" />
-                <Text variant="body" weight="semibold" style={{ color: '#22C55E', marginLeft: 8 }}>
-                  Checked in today
-                </Text>
+              <View style={styles.checkedInBox}>
+                <Text style={styles.checkedInText}>✓ CHECKED IN TODAY</Text>
               </View>
             ) : (
               <TouchableOpacity 
-                style={styles.checkInButtonInCard}
+                style={styles.checkInButton}
                 onPress={() => setShowPhotoModal(true)}
               >
-                <Ionicons name="camera" size={22} color="white" />
-                <Text variant="body" weight="bold" style={{ color: 'white', marginLeft: 10 }}>
-                  Check In Now
-                </Text>
+                <Ionicons name="camera" size={20} color="white" />
+                <Text style={styles.checkInButtonText}>CHECK IN</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -950,9 +802,7 @@ function DuelDetailScreen() {
 
         {/* Day-by-Day Timeline */}
         <View style={styles.timelineCard}>
-          <Text variant="heading" weight="bold" style={{ marginBottom: 16 }}>
-            Day by Day
-          </Text>
+          <Text style={styles.timelineTitle}>DAY BY DAY</Text>
           
           {daysList.map((day) => (
             <View 
@@ -962,19 +812,18 @@ function DuelDetailScreen() {
                 day.isToday && styles.timelineRowToday,
               ]}
             >
-              {/* Day info */}
               <View style={styles.dayInfo}>
-                <Text 
-                  variant="body" 
-                  weight={day.isToday ? 'bold' : 'medium'}
-                  style={{ color: day.isToday ? '#F97316' : day.isFuture ? '#666' : '#fff' }}
-                >
-                  Day {day.day}
+                <Text style={[
+                  styles.dayNumber,
+                  day.isToday && { color: COLORS.primary },
+                  day.isFuture && { color: '#666' }
+                ]}>
+                  DAY {day.day}
                 </Text>
-                <Text variant="caption" color="secondary">
+                <Text style={styles.dayDate}>
                   {(() => {
                     const [y, m, d] = day.date.split('-').map(Number);
-                    return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                    return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
                   })()}
                 </Text>
                 {day.isToday && (
@@ -984,7 +833,6 @@ function DuelDetailScreen() {
                 )}
               </View>
 
-              {/* Your check-in */}
               <View style={styles.timelinePhotos}>
                 {day.myCheckIn ? (
                   <TouchableOpacity
@@ -994,8 +842,8 @@ function DuelDetailScreen() {
                     }}
                   >
                     <Image source={{ uri: day.myCheckIn.photo_url }} style={styles.timelinePhoto} />
-                    {day.myCheckIn.created_at && (
-                      <Text variant="caption" style={styles.photoTime}>
+                    {formatCheckInTime(day.myCheckIn.created_at) && (
+                      <Text style={styles.photoTime}>
                         {formatCheckInTime(day.myCheckIn.created_at)}
                       </Text>
                     )}
@@ -1006,16 +854,15 @@ function DuelDetailScreen() {
                     day.isPast && !day.isToday && styles.missedDay,
                   ]}>
                     {day.isPast && !day.isToday ? (
-                      <Ionicons name="close" size={20} color="#EF4444" />
+                      <Ionicons name="close" size={20} color={COLORS.danger} />
                     ) : day.isToday ? (
-                      <Ionicons name="camera" size={20} color="#F97316" />
+                      <Ionicons name="camera" size={20} color={COLORS.primary} />
                     ) : (
                       <Ionicons name="time-outline" size={20} color="#666" />
                     )}
                   </View>
                 )}
 
-                {/* Opponent check-in */}
                 {day.opponentCheckIn ? (
                   <TouchableOpacity
                     onPress={() => {
@@ -1024,8 +871,8 @@ function DuelDetailScreen() {
                     }}
                   >
                     <Image source={{ uri: day.opponentCheckIn.photo_url }} style={styles.timelinePhoto} />
-                    {day.opponentCheckIn.created_at && (
-                      <Text variant="caption" style={styles.photoTime}>
+                    {formatCheckInTime(day.opponentCheckIn.created_at) && (
+                      <Text style={styles.photoTime}>
                         {formatCheckInTime(day.opponentCheckIn.created_at)}
                       </Text>
                     )}
@@ -1036,9 +883,7 @@ function DuelDetailScreen() {
                     day.isPast && !day.isToday && styles.missedDay,
                   ]}>
                     {day.isPast && !day.isToday ? (
-                      <Ionicons name="close" size={20} color="#EF4444" />
-                    ) : day.isToday ? (
-                      <Ionicons name="time-outline" size={20} color="#666" />
+                      <Ionicons name="close" size={20} color={COLORS.danger} />
                     ) : (
                       <Ionicons name="time-outline" size={20} color="#666" />
                     )}
@@ -1048,15 +893,14 @@ function DuelDetailScreen() {
             </View>
           ))}
 
-          {/* Legend */}
           <View style={styles.legend}>
             <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: '#22C55E' }]} />
-              <Text variant="caption" color="secondary">You</Text>
+              <View style={[styles.legendDot, { backgroundColor: COLORS.primary }]} />
+              <Text style={styles.legendText}>YOU</Text>
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#666' }]} />
-              <Text variant="caption" color="secondary">@{opponentProfile?.username}</Text>
+              <Text style={styles.legendText}>@{opponentProfile?.username?.toUpperCase()}</Text>
             </View>
           </View>
         </View>
@@ -1091,331 +935,447 @@ function DuelDetailScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0F0F0F',
+    backgroundColor: COLORS.background,
   },
+  
+  // Header
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingBottom: 12,
+    borderBottomWidth: 2,
+    borderBottomColor: COLORS.displayBorder,
   },
   backButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  headerTitle: {
+    fontFamily: 'Courier',
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.primary,
+    letterSpacing: 2,
   },
   menuButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  
+  // Content
   content: {
-    paddingHorizontal: 20,
+    padding: 16,
     paddingBottom: 40,
   },
+  
+  // Menu
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+  },
+  menuContainer: {
+    position: 'absolute',
+    right: 16,
+    backgroundColor: COLORS.cardBg,
+    borderRadius: 12,
+    padding: 8,
+    minWidth: 180,
+    borderWidth: 2,
+    borderColor: COLORS.displayBorder,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  menuItemText: {
+    fontFamily: 'Courier',
+    fontSize: 12,
+    fontWeight: '700',
+    color: 'white',
+    letterSpacing: 1,
+  },
+  
+  // Truce Card
   truceCard: {
-    backgroundColor: '#1A1A1A',
-    borderRadius: 16,
+    backgroundColor: COLORS.cardBg,
+    borderRadius: 12,
     padding: 16,
     marginBottom: 16,
     borderWidth: 2,
-    borderColor: '#F97316',
+    borderColor: COLORS.primary,
   },
   truceHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
+  },
+  truceTitle: {
+    fontFamily: 'Courier',
+    fontSize: 14,
+    fontWeight: '700',
+    color: 'white',
+    letterSpacing: 1,
+  },
+  truceSubtitle: {
+    fontFamily: 'Courier',
+    fontSize: 11,
+    color: '#888',
+    marginTop: 2,
   },
   truceActions: {
     flexDirection: 'row',
     gap: 12,
+    marginTop: 16,
   },
   declineBtn: {
     flex: 1,
     paddingVertical: 12,
     alignItems: 'center',
-    backgroundColor: '#262626',
-    borderRadius: 10,
+    backgroundColor: COLORS.displayBorder,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: '#444',
+  },
+  declineBtnText: {
+    fontFamily: 'Courier',
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#888',
+    letterSpacing: 1,
   },
   acceptBtn: {
     flex: 1,
     paddingVertical: 12,
     alignItems: 'center',
-    backgroundColor: '#F97316',
-    borderRadius: 10,
+    backgroundColor: COLORS.primary,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: COLORS.border,
   },
+  acceptBtnText: {
+    fontFamily: 'Courier',
+    fontSize: 12,
+    fontWeight: '700',
+    color: 'white',
+    letterSpacing: 1,
+  },
+  
+  // Duel Card
   duelCard: {
-    backgroundColor: '#1E1E1E',
-    borderRadius: 24,
+    backgroundColor: COLORS.background,
+    borderRadius: 16,
+    borderWidth: 3,
+    borderColor: COLORS.primary,
     overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: '#F97316',
     marginBottom: 16,
-    shadowColor: '#F97316',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 8,
   },
-  cardHeaderGradient: {
+  cardHeader: {
     padding: 16,
-    paddingTop: 20,
-    borderBottomWidth: 2,
-    borderBottomColor: 'rgba(249, 115, 22, 0.4)',
+    borderBottomWidth: 4,
+    borderBottomColor: COLORS.border,
   },
-  headerRow: {
+  cardHeaderTop: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: 10,
-    gap: 12,
+    alignItems: 'flex-start',
+  },
+  cardHeaderLeft: {
+    flex: 1,
+    marginRight: 12,
+  },
+  cardBadge: {
+    fontFamily: 'Courier',
+    fontSize: 10,
+    fontWeight: '700',
+    color: 'rgba(255,255,255,0.9)',
+    letterSpacing: 2,
+    marginBottom: 4,
+  },
+  habitName: {
+    fontFamily: 'Courier',
+    fontSize: 20,
+    fontWeight: '700',
+    color: 'white',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
   },
   statusBadge: {
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
     borderWidth: 1,
+  },
+  statusBadgeText: {
+    fontFamily: 'Courier',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1,
   },
   metaRow: {
     flexDirection: 'row',
     gap: 16,
-    alignItems: 'center',
+    marginTop: 8,
   },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  metaText: {
+    fontFamily: 'Courier',
+    fontSize: 11,
+    color: 'rgba(255,255,255,0.85)',
   },
-  // V5 Battle Area Styles (matching home screen)
-  battleArea: {
-    position: 'relative',
-  },
-  playerRowV5: {
-    flexDirection: 'row',
-    padding: 24,
-    gap: 20,
-    alignItems: 'center',
-    backgroundColor: 'rgba(249, 115, 22, 0.03)',
-  },
-  playerRowV5Opponent: {
-    flexDirection: 'row-reverse',
-    backgroundColor: 'rgba(0,0,0,0.25)',
-  },
-  photoContainerV5: {
-    position: 'relative',
-    flexShrink: 0,
-  },
-  photoBoxV5: {
-    width: 152,
-    height: 152,
-    borderRadius: 18,
-    overflow: 'hidden',
+  
+  // Display
+  display: {
+    backgroundColor: COLORS.display,
+    margin: 12,
     borderWidth: 3,
-    borderColor: 'rgba(255, 255, 255, 1)',
+    borderColor: COLORS.displayBorder,
+    borderRadius: 8,
+    overflow: 'hidden',
   },
-  photoBoxV5Empty: {
-    width: 152,
-    height: 152,
-    borderRadius: 18,
-    borderWidth: 2,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(255, 255, 255, 1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.2)',
+  
+  // Hero Photo
+  heroPhotoContainer: {
+    aspectRatio: 1,
   },
-  photoImageV5: {
+  heroPhoto: {
+    flex: 1,
+    backgroundColor: '#222',
+    position: 'relative',
+  },
+  heroPhotoChecked: {
+    borderBottomWidth: 3,
+    borderBottomColor: COLORS.success,
+  },
+  heroPhotoEmpty: {
+    flex: 1,
+    backgroundColor: '#1a1a1a',
+    position: 'relative',
+  },
+  heroPhotoImage: {
     width: '100%',
     height: '100%',
   },
-  scoreBadge: {
+  heroLabel: {
     position: 'absolute',
-    bottom: -8,
-    right: -8,
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    top: 12,
+    left: 12,
+    backgroundColor: 'rgba(0,0,0,0.85)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  heroLabelText: {
+    fontFamily: 'Courier',
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primary,
+    letterSpacing: 1,
+  },
+  heroCheck: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 32,
+    height: 32,
+    backgroundColor: COLORS.success,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#1E1E1E',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 4,
   },
-  scoreBadgeOpponent: {
-    backgroundColor: '#666',
-    top: -8,
-    bottom: 'auto',
-    left: -8,
-    right: 'auto',
+  heroCheckText: {
+    color: 'white',
+    fontSize: 18,
+    fontWeight: '700',
   },
-  playerInfoV5: {
-    flex: 1,
-  },
-  vsDivider: {
+  heroTime: {
     position: 'absolute',
-    left: '50%',
-    top: '50%',
-    transform: [{ translateX: -22 }, { translateY: -22 }],
-    width: 44,
-    height: 44,
-    backgroundColor: '#F97316',
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#1E1E1E',
-    zIndex: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 5,
-  },
-  segmentedBar: {
-    flexDirection: 'row',
-    gap: 3,
-    height: 14,
-  },
-  segment: {
-    flex: 1,
+    bottom: 12,
+    right: 12,
+    backgroundColor: 'rgba(0,0,0,0.85)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 4,
   },
-  percentageBarContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  heroTimeText: {
+    fontFamily: 'Courier',
+    fontSize: 11,
+    color: COLORS.success,
   },
-  percentageBarBg: {
+  heroEmptyContent: {
     flex: 1,
-    height: 10,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderRadius: 5,
-    overflow: 'hidden',
-  },
-  percentageBarFill: {
-    height: '100%',
-    borderRadius: 5,
-  },
-  // Legacy styles kept for compatibility
-  playerSection: {
-    padding: 20,
-    flexDirection: 'row',
-    gap: 16,
-    alignItems: 'center',
-    backgroundColor: 'rgba(249, 115, 22, 0.03)',
-  },
-  opponentSection: {
-    borderTopWidth: 2,
-    borderTopColor: 'rgba(249, 115, 22, 0.15)',
-    backgroundColor: 'rgba(0,0,0,0.25)',
-  },
-  progressArea: {
-    flex: 1,
-  },
-  photoPlaceholder: {
-    width: 140,
-    height: 140,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(249, 115, 22, 0.5)',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(249, 115, 22, 0.05)',
   },
-  photoBox: {
-    width: 140,
-    height: 140,
-    borderRadius: 16,
+  heroEmptyText: {
+    fontFamily: 'Courier',
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginTop: 12,
+    letterSpacing: 1,
+  },
+  heroEmptySubtext: {
+    fontFamily: 'Courier',
+    fontSize: 11,
+    color: '#888',
+    marginTop: 4,
+  },
+  
+  // Opponent Bar - Compact Inline
+  opponentBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderTopWidth: 2,
+    borderTopColor: COLORS.displayBorder,
+    padding: 12,
+    gap: 12,
+  },
+  opponentPhoto: {
+    width: 60,
+    height: 60,
+    backgroundColor: '#222',
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.displayBorder,
+    position: 'relative',
     overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: 'rgba(249, 115, 22, 0.25)',
   },
-  photoImage: {
+  opponentPhotoChecked: {
+    borderColor: COLORS.success,
+    backgroundColor: 'rgba(34, 197, 94, 0.1)',
+  },
+  opponentPhotoImage: {
     width: '100%',
     height: '100%',
+    borderRadius: 7,
   },
-  checkedInBadge: {
-    width: 140,
-    height: 140,
-    borderRadius: 16,
-    backgroundColor: 'rgba(34, 197, 94, 0.1)',
+  opponentPhotoPlaceholder: {
+    fontSize: 24,
+    opacity: 0.3,
+  },
+  opponentPhotoCheck: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 16,
+    height: 16,
+    backgroundColor: COLORS.success,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.3)',
   },
-  waitingBadge: {
-    width: 140,
-    height: 140,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+  opponentPhotoCheckText: {
+    color: 'white',
+    fontSize: 9,
+    fontWeight: '700',
   },
-  deadlineBox: {
+
+  // Opponent Info
+  opponentInfo: {
+    flex: 1,
+  },
+  opponentName: {
+    fontFamily: 'Courier',
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#888',
+    letterSpacing: 1,
+    marginBottom: 4,
+  },
+  statusMessage: {
+    fontFamily: 'Courier',
+    fontSize: 10,
+    letterSpacing: 0.5,
+  },
+
+  // Score Display
+  scoreDisplay: {
+    alignItems: 'flex-end',
+  },
+  scoreBig: {
     flexDirection: 'row',
+    alignItems: 'baseline',
+  },
+  scoreNum: {
+    fontFamily: 'Courier',
+    fontSize: 24,
+    fontWeight: '700',
+  },
+  scoreDivider: {
+    fontFamily: 'Courier',
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginHorizontal: 6,
+  },
+  
+  // Card Footer
+  cardFooter: {
+    padding: 12,
+    backgroundColor: COLORS.cardBg,
+    borderTopWidth: 2,
+    borderTopColor: COLORS.displayBorder,
+  },
+  checkedInBox: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(249, 115, 22, 0.1)',
-    paddingVertical: 12,
-    marginHorizontal: 16,
-    marginBottom: 16,
-    borderRadius: 10,
+    paddingVertical: 14,
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    borderWidth: 2,
+    borderColor: 'rgba(34, 197, 94, 0.4)',
+    borderRadius: 8,
+  },
+  checkedInText: {
+    fontFamily: 'Courier',
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.success,
+    letterSpacing: 1,
   },
   checkInButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F97316',
-    paddingVertical: 16,
-    borderRadius: 14,
-    marginBottom: 20,
-  },
-  checkInButtonInCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#F97316',
+    gap: 10,
     paddingVertical: 14,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    marginTop: 0,
-    borderRadius: 12,
+    backgroundColor: COLORS.primary,
+    borderWidth: 2,
+    borderColor: COLORS.border,
+    borderRadius: 8,
   },
-  duelCheckedInBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
-    paddingVertical: 14,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    marginTop: 0,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.3)',
+  checkInButtonText: {
+    fontFamily: 'Courier',
+    fontSize: 14,
+    fontWeight: '700',
+    color: 'white',
+    letterSpacing: 2,
   },
+  
+  // Timeline
   timelineCard: {
-    backgroundColor: '#1E1E1E',
-    borderRadius: 20,
+    backgroundColor: COLORS.cardBg,
+    borderRadius: 16,
     padding: 20,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.15)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 5,
+    borderWidth: 2,
+    borderColor: COLORS.displayBorder,
+  },
+  timelineTitle: {
+    fontFamily: 'Courier',
+    fontSize: 16,
+    fontWeight: '700',
+    color: 'white',
+    marginBottom: 16,
+    letterSpacing: 2,
   },
   timelineRow: {
     flexDirection: 'row',
@@ -1425,17 +1385,29 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(255,255,255,0.08)',
   },
   timelineRowToday: {
-    backgroundColor: 'rgba(139, 92, 246, 0.08)',
+    backgroundColor: 'rgba(249, 115, 22, 0.08)',
     marginHorizontal: -20,
     paddingHorizontal: 20,
-    borderRadius: 12,
+    borderRadius: 8,
     borderBottomWidth: 0,
   },
   dayInfo: {
-    width: 70,
+    width: 80,
+  },
+  dayNumber: {
+    fontFamily: 'Courier',
+    fontSize: 12,
+    fontWeight: '700',
+    color: 'white',
+  },
+  dayDate: {
+    fontFamily: 'Courier',
+    fontSize: 10,
+    color: '#888',
+    marginTop: 2,
   },
   todayBadge: {
-    backgroundColor: '#F97316',
+    backgroundColor: COLORS.primary,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
@@ -1443,9 +1415,11 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   todayBadgeText: {
+    fontFamily: 'Courier',
+    fontSize: 8,
+    fontWeight: '700',
     color: 'white',
-    fontSize: 9,
-    fontWeight: 'bold',
+    letterSpacing: 1,
   },
   timelinePhotos: {
     flex: 1,
@@ -1456,13 +1430,13 @@ const styles = StyleSheet.create({
   timelinePhoto: {
     width: 56,
     height: 56,
-    borderRadius: 10,
+    borderRadius: 8,
     backgroundColor: '#262626',
   },
   timelinePhotoEmpty: {
     width: 56,
     height: 56,
-    borderRadius: 10,
+    borderRadius: 8,
     backgroundColor: 'rgba(255,255,255,0.04)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1474,50 +1448,35 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(239, 68, 68, 0.3)',
   },
   photoTime: {
-    color: '#999',
-    fontSize: 10,
+    fontFamily: 'Courier',
+    fontSize: 9,
+    color: '#888',
     textAlign: 'center',
     marginTop: 4,
   },
   legend: {
     flexDirection: 'row',
     justifyContent: 'center',
-    gap: 20,
+    gap: 24,
     marginTop: 16,
     paddingTop: 16,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
+    borderTopColor: 'rgba(255,255,255,0.08)',
   },
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   legendDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
   },
-  menuOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-  },
-  menuContainer: {
-    position: 'absolute',
-    right: 20,
-    backgroundColor: '#1A1A1A',
-    borderRadius: 12,
-    padding: 8,
-    minWidth: 180,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  menuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+  legendText: {
+    fontFamily: 'Courier',
+    fontSize: 10,
+    color: '#888',
   },
 });
 

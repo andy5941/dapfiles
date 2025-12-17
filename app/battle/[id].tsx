@@ -405,7 +405,7 @@ function BattleDetailScreen() {
                           cachePolicy="memory-disk"
                         />
                         <View style={styles.photoCheckBadge}>
-                          <Ionicons name="checkmark" size={12} color="white" />
+                          <Ionicons name="checkmark-circle" size={20} color="#22C55E" />
                         </View>
                       </View>
                     ) : (
@@ -681,14 +681,11 @@ const styles = StyleSheet.create({
   },
   photoCheckBadge: {
     position: 'absolute',
-    top: 4,
-    right: 4,
-    backgroundColor: '#22C55E',
-    borderRadius: 10,
-    width: 18,
-    height: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
+    top: 8,
+    right: 8,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    borderRadius: 12,
+    padding: 4,
   },
   youBadgeInline: {
     backgroundColor: '#F97316',

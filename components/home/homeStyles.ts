@@ -101,7 +101,7 @@ export const homeCardStyles = StyleSheet.create({
     borderRadius: 18,
     overflow: 'hidden',
     borderWidth: 3,
-    borderColor: 'rgba(255, 255, 255, 1)',
+    borderColor: '#22C55E',
   },
   photoBoxV5Empty: {
     width: 152,
@@ -259,8 +259,8 @@ export const homeCardStyles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
     flexShrink: 0,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 1)',
+    borderWidth: 2.5,
+    borderColor: '#22C55E',
   },
   soloPhotoPlaceholder: {
     width: 160,

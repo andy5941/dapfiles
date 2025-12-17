@@ -658,8 +658,8 @@ const styles = StyleSheet.create({
     height: 230,
     borderRadius: 16,
     overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 1)',
+    borderWidth: 2.5,
+    borderColor: '#22C55E',
   },
   photoImage: {
     width: '100%',
